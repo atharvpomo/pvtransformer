@@ -1,77 +1,79 @@
 # PVTransformer (nuScenes mini)
 
-Minimal PyTorch implementation of a PVTransformer-style 3D detector for nuScenes LiDAR.
+PyTorch training script for a PVTransformer-style LiDAR detector on nuScenes mini TensorRT-friendly model ops.
 
-## Project Files
+## Files
 
-- `pv_transformer.py` - training script (model, dataset loader, loss, train loop)
-- `inference.py` - single-sample inference script using saved checkpoint
-- `label.txt` - collapsed class definitions used in this project
-- `checkpoints/` - saved `best.pth` and `last.pth`
+- `pv_transformer.py` - training pipeline (dataset, model, loss, train/val loop)
+- `inference.py` - checkpoint inference on a selected sample
+- `export_onnx.py` - ONNX export utility for deployment flow
+- `label.txt` - 5-class merged label definition
+- `checkpoints/` - output directory for `best.pth` and `last.pth`
 
-## Classes
+## Current Training Configuration
 
-This repo uses 5 collapsed classes:
+Configured in `pv_transformer.py`:
 
-1. `vehicle` (`car`, `truck`, `bus`, `trailer`, `construction_vehicle`)
-2. `two_wheeler` (`motorcycle`, `bicycle`)
-3. `pedestrian`
-4. `traffic_cone`
-5. `barrier`
+- Dataset:
+  - `NUSCENES_ROOT = "/home/atharvsh/Downloads/v1.0-mini"`
+  - `NUSCENES_VER = "v1.0-mini"`
+- Memory-safe settings:
+  - `VOXEL_SIZE = [0.4, 0.4, 8.0]`
+  - `MAX_NUM_VOXELS = 20000`
+  - `BATCH_SIZE = 1`
+  - `NUM_WORKERS = 0`
+  - `POINT_DEPTH = "FC-PV"` (lighter than `FC-PP-PV`)
 
-## Dataset
+## Class Merge (5 classes)
 
-Configured for nuScenes mini:
+The script merges nuScenes categories into:
 
-- `NUSCENES_ROOT = "/home/atharvsh/Downloads/v1.0-mini"`
-- `NUSCENES_VER = "v1.0-mini"`
-
-Make sure the nuScenes mini folders/files are present under that path.
+1. `vehicle` (`vehicle.car`, `vehicle.truck`, `vehicle.bus`, `vehicle.trailer`, `vehicle.construction.*`)
+2. `two_wheeler` (`vehicle.motorcycle`, `vehicle.bicycle`)
+3. `pedestrian` (`human.pedestrian.*`)
+4. `traffic_cone` (`movable_object.trafficcone`)
+5. `barrier` (`movable_object.barrier`)
 
 ## Setup
 
-From project root:
-
 ```bash
+cd ~/pvtransformer
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install torch torchvision nuscenes-devkit numpy scipy pyquaternion
+pip install torch torchvision 
 ```
 
 ## Train
 
 ```bash
+cd ~/pvtransformer
 source .venv/bin/activate
 python pv_transformer.py
 ```
 
-Outputs:
+Expected outputs:
 
 - `checkpoints/last.pth`
 - `checkpoints/best.pth`
 
 ## Inference
 
-Run inference on one sample:
-
 ```bash
+cd ~/pvtransformer
 source .venv/bin/activate
 python inference.py --ckpt checkpoints/best.pth --split val --sample-idx 0 --topk 50 --score-thresh 0.01
 ```
 
-Useful flags:
+If no detections appear, try:
 
-- `--sample-idx`: choose sample index from split
-- `--topk`: number of candidates to decode
-- `--score-thresh`: confidence threshold
+```bash
+python inference.py --ckpt checkpoints/best.pth --split val --sample-idx 0 --topk 50 --score-thresh 0.001
+```
 
-If no detections appear, try a lower threshold (for example `0.001`).
+## Troubleshooting
 
-## Notes
-
-- Device is selected automatically in `pv_transformer.py` (`cuda` if available, else `cpu`).
-- For low-memory GPUs, reduce workload in `Config`:
-  - `BATCH_SIZE`
-  - `MAX_NUM_VOXELS`
-  - BEV resolution via `VOXEL_SIZE`
+- **Database version not found**
+  - Verify `NUSCENES_ROOT` and `NUSCENES_VER` in `pv_transformer.py`.
+- **CUDA OOM**
+  - Lower `MAX_NUM_VOXELS` (for example `10000`), or increase `VOXEL_SIZE` (for example `[0.5, 0.5, 8.0]`).
