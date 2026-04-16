@@ -1,0 +1,5 @@
+vehicle [car, truck, bus, trailer, construction_vehicle]
+two_wheeler [motorcycle, bicycle]
+pedestrian
+traffic_cone
+barrier

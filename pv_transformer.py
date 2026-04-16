@@ -23,7 +23,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR
 
 # nuScenes devkit
 from nuscenes.nuscenes import NuScenes
@@ -108,6 +107,38 @@ class NuScenesDataset(Dataset):
 
     CLASS_MAP = {c: i for i, c in enumerate(cfg.CLASSES)}
 
+    @staticmethod
+    def _map_nuscenes_category(category_name: str) -> Optional[str]:
+        """Map nuScenes fine-grained category string to collapsed detection class."""
+        # vehicle.* classes we keep
+        if category_name.startswith(
+            (
+                "vehicle.car",
+                "vehicle.truck",
+                "vehicle.bus",
+                "vehicle.trailer",
+                "vehicle.construction",
+            )
+        ):
+            return "vehicle"
+
+        # two-wheelers
+        if category_name.startswith(("vehicle.motorcycle", "vehicle.bicycle")):
+            return "two_wheeler"
+
+        # nuScenes uses pedestrian.* sub-classes (adult, child, police_officer, ...)
+        if category_name.startswith("human.pedestrian"):
+            return "pedestrian"
+
+        # nuScenes names traffic cone as movable_object.trafficcone
+        if category_name == "movable_object.trafficcone":
+            return "traffic_cone"
+
+        if category_name == "movable_object.barrier":
+            return "barrier"
+
+        return None
+
     def __init__(self, nusc: NuScenes, split: str = "train"):
         self.nusc  = nusc
         self.split = split
@@ -160,18 +191,8 @@ class NuScenesDataset(Dataset):
         boxes, labels = [], []
         for ann_token in sample["anns"]:
             ann = self.nusc.get("sample_annotation", ann_token)
-            cat = ann["category_name"].split(".")[0]  # e.g. "vehicle" → skip
-            # map fine-grained nuScenes label to our collapsed classes
-            fine = ann["category_name"].split(".")[-1]
-
-            if fine in ("car", "truck", "bus", "trailer", "construction_vehicle"):
-                cls_name = "vehicle"
-            elif fine in ("motorcycle", "bicycle"):
-                cls_name = "two_wheeler"
-            elif fine in ("pedestrian", "traffic_cone", "barrier"):
-                cls_name = fine
-            else:
-                # ignore classes we don't model
+            cls_name = self._map_nuscenes_category(ann["category_name"])
+            if cls_name is None:
                 continue
 
             cx, cy, cz = ann["translation"]
@@ -496,6 +517,12 @@ class CenterHead(nn.Module):
             ConvBNReLU(in_channels, mid, k=3, p=1),
             nn.Conv2d(mid, 8, 1),
         )
+
+        # Start with low heatmap prior probability to stabilize focal training.
+        # This mirrors CenterNet/CenterPoint-style initialization.
+        heatmap_logits = self.heatmap[-1]
+        if isinstance(heatmap_logits, nn.Conv2d) and heatmap_logits.bias is not None:
+            nn.init.constant_(heatmap_logits.bias, -2.19)
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         return {
